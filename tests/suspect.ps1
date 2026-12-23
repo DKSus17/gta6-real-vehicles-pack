@@ -1,10 +1,13 @@
 # Windows PowerShell, offline. No game, real launcher config or executable code in the fixture.
+param([ValidateSet('v2.0.0','v2.0.1')][string]$Version = 'v2.0.1')
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('vehicles-test-' + [guid]::NewGuid().ToString('N'))
 $script = Join-Path $PSScriptRoot '..\scripts\suspect.ps1'
 $oldHome = $env:VICTORY_SUSPECT_HOME
 $env:VICTORY_SUSPECT_HOME = Join-Path $root 'Test Home'
-$bin = Join-Path $env:VICTORY_SUSPECT_HOME 'versions\v2.0.0'
+$bin = Join-Path $env:VICTORY_SUSPECT_HOME "versions\$Version"
+$other = if ($Version -eq 'v2.0.1') { 'v2.0.0' } else { 'v2.0.1' }
+$otherBin = Join-Path $env:VICTORY_SUSPECT_HOME "versions\$other"
 $fixtureGame = Join-Path $root 'Game folder'
 $cfgFile = Join-Path $env:VICTORY_SUSPECT_HOME 'launcher\config.json'
 $fixture = Join-Path $root 'fixture'
@@ -20,10 +23,12 @@ function curl.exe {
     Copy-Item -LiteralPath (Join-Path $release (Split-Path -Leaf $outFile)) -Destination $outFile
     $global:LASTEXITCODE = 0
 }
-function Write-Config($menu) {
-    @{game_dir=$fixtureGame;selected='v2.0.0';mod_menu=$menu} | ConvertTo-Json | Set-Content -LiteralPath $cfgFile -Encoding UTF8
+function Write-Config($menu, $selected = $Version) {
+    @{game_dir=$fixtureGame;selected=$selected;mod_menu=$menu} | ConvertTo-Json | Set-Content -LiteralPath $cfgFile -Encoding UTF8
 }
 try {
+    [IO.Directory]::CreateDirectory($otherBin) | Out-Null
+    [IO.File]::WriteAllText("$otherBin\victory-suspect.exe",'untouched')
     foreach ($dir in $bin,"$bin\community","$fixtureGame\mods",(Split-Path $cfgFile),"$fixture\mods","$fixture\vodka",$release) {
         [IO.Directory]::CreateDirectory($dir) | Out-Null
     }
@@ -57,6 +62,14 @@ try {
     Assert-Test (!(Test-Path -LiteralPath $proxy)) 'no partial install'
     [IO.File]::WriteAllText("$release\levels.o6tail.part1",'A')
     & $script -Action Install
+    & $script -Action Check
+    Write-Config $false $other
+    foreach ($action in 'Toggle','Uninstall') {
+        Expect-Error $action '*Select the original SUSPECT version*'
+    }
+    Assert-Test (!(Test-Path -LiteralPath "$otherBin\xinput1_4.dll")) 'other version untouched'
+    Assert-Test ([IO.File]::ReadAllText($proxy) -eq 'fake') 'original loader still installed'
+    Write-Config $false
     & $script -Action Check
     function Read-Host { return $fixtureGame }
     foreach ($entry in 'install','toggle','uninstall') {
